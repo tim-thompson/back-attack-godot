@@ -1,0 +1,38 @@
+[gd_scene load_steps=6 format=3 uid="uid://l2kajn1gq1xp"]
+
+[ext_resource type="Script" uid="uid://73b5isphluo" path="res://Interactables/Powerups/powerup.gd" id="1_vcqqu"]
+[ext_resource type="Texture2D" uid="uid://btounjht1awgl" path="res://Actors/Bullet/bullet.png" id="2_wh0le"]
+[ext_resource type="AudioStream" uid="uid://dgb6rly6fnejr" path="res://SFX/powerup-spawn.wav" id="3_3oltm"]
+[ext_resource type="AudioStream" uid="uid://cb0krnr0ob340" path="res://SFX/powerup-pickup.wav" id="4_3oltm"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_wh0le"]
+radius = 13.0
+
+[node name="Powerup" type="Area2D"]
+collision_layer = 8
+collision_mask = 2
+script = ExtResource("1_vcqqu")
+
+[node name="Shadow" type="Sprite2D" parent="."]
+modulate = Color(0.122252, 0.122252, 0.122252, 1)
+position = Vector2(0, 14)
+scale = Vector2(1, 0.132813)
+texture = ExtResource("2_wh0le")
+
+[node name="Icon" type="Sprite2D" parent="."]
+texture = ExtResource("2_wh0le")
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("CircleShape2D_wh0le")
+
+[node name="SpawnSound" type="AudioStreamPlayer2D" parent="."]
+stream = ExtResource("3_3oltm")
+volume_db = 14.0
+bus = &"SFX"
+
+[node name="PickupSound" type="AudioStreamPlayer2D" parent="."]
+stream = ExtResource("4_3oltm")
+volume_db = 5.0
+bus = &"SFX"
+
+[connection signal="area_entered" from="." to="." method="_on_area_entered"]

@@ -1,0 +1,24 @@
+[gd_scene load_steps=4 format=3 uid="uid://b60rthgle4m6n"]
+
+[ext_resource type="Texture2D" uid="uid://btounjht1awgl" path="res://Actors/Bullet/bullet.png" id="1_v7oki"]
+[ext_resource type="Script" uid="uid://bdvfgk72jbpgi" path="res://Actors/Bullet/bullet.gd" id="1_v8qja"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_v8qja"]
+
+[node name="Bullet" type="Area2D"]
+collision_layer = 4
+collision_mask = 7
+script = ExtResource("1_v8qja")
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("CircleShape2D_v8qja")
+
+[node name="Sprite2D" type="Sprite2D" parent="."]
+texture = ExtResource("1_v7oki")
+
+[node name="Timer" type="Timer" parent="."]
+wait_time = 5.0
+autostart = true
+
+[connection signal="area_entered" from="." to="." method="_on_area_entered"]
+[connection signal="timeout" from="Timer" to="." method="_on_timer_timeout"]

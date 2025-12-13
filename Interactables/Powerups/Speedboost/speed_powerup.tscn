@@ -1,0 +1,12 @@
+[gd_scene load_steps=3 format=3 uid="uid://mpkmlykqqrw0"]
+
+[ext_resource type="PackedScene" uid="uid://l2kajn1gq1xp" path="res://Interactables/Powerups/powerup.tscn" id="1_wg43s"]
+[ext_resource type="Script" uid="uid://fcr43e1qvhmx" path="res://Interactables/Powerups/Speedboost/speed_powerup.gd" id="2_3d23n"]
+
+[node name="SpeedPowerup" instance=ExtResource("1_wg43s")]
+script = ExtResource("2_3d23n")
+speed_multiplier = 1.5
+duration = 12.5
+
+[node name="Icon" parent="." index="1"]
+modulate = Color(0.174, 1, 0.16, 1)

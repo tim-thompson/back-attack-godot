@@ -1,0 +1,70 @@
+[gd_scene load_steps=10 format=4 uid="uid://dshtpotwlomjo"]
+
+[ext_resource type="Texture2D" uid="uid://0g2jxirk588u" path="res://Shared Assets/track-tile.png" id="1_f3sb7"]
+[ext_resource type="Script" uid="uid://65mypd3wulfr" path="res://Levels/World/game-manager.gd" id="1_fj7yv"]
+[ext_resource type="PackedScene" uid="uid://yc70ccd3s0ny" path="res://Actors/Player/player.tscn" id="2_fj7yv"]
+[ext_resource type="PackedScene" uid="uid://mpkmlykqqrw0" path="res://Interactables/Powerups/Speedboost/speed_powerup.tscn" id="3_aqk2v"]
+[ext_resource type="AudioStream" uid="uid://chixcvxsgt0bo" path="res://Music/90s-clubbing-205897.wav" id="5_4teai"]
+[ext_resource type="AudioStream" uid="uid://dhi0k300m0ngx" path="res://SFX/rebound.wav" id="6_37rwa"]
+
+[sub_resource type="TileSetAtlasSource" id="TileSetAtlasSource_fj7yv"]
+texture = ExtResource("1_f3sb7")
+texture_region_size = Vector2i(64, 64)
+0:0/0 = 0
+
+[sub_resource type="TileSet" id="TileSet_tlwt5"]
+tile_size = Vector2i(64, 64)
+sources/0 = SubResource("TileSetAtlasSource_fj7yv")
+
+[sub_resource type="LabelSettings" id="LabelSettings_tlwt5"]
+font_size = 84
+
+[node name="World" type="Node2D" node_paths=PackedStringArray("tile_map")]
+script = ExtResource("1_fj7yv")
+player_scene = ExtResource("2_fj7yv")
+tile_map = NodePath("TileMapLayer")
+powerup_scenes = Array[PackedScene]([ExtResource("3_aqk2v")])
+
+[node name="TileMapLayer" type="TileMapLayer" parent="."]
+tile_map_data = PackedByteArray("AAAGAAEAAAAAAAAAAAAIAAEAAAAAAAAAAAAJAAEAAAAAAAAAAAAHAAEAAAAAAAAAAAAKAAEAAAAAAAAAAAAKAAIAAAAAAAAAAAAKAAMAAAAAAAAAAAAJAAQAAAAAAAAAAAAIAAQAAAAAAAAAAAAHAAQAAAAAAAAAAAAGAAQAAAAAAAAAAAAGAAMAAAAAAAAAAAAGAAIAAAAAAAAAAAAGAAUAAAAAAAAAAAAGAAYAAAAAAAAAAAAGAAcAAAAAAAAAAAAKAAQAAAAAAAAAAAANAAcAAAAAAAAAAAANAAYAAAAAAAAAAAANAAUAAAAAAAAAAAANAAQAAAAAAAAAAAAMAAQAAAAAAAAAAAALAAQAAAAAAAAAAAALAAEAAAAAAAAAAAAMAAEAAAAAAAAAAAANAAEAAAAAAAAAAAANAAMAAAAAAAAAAAANAAIAAAAAAAAAAAABAAEAAAAAAAAAAAACAAEAAAAAAAAAAAABAAkAAAAAAAAAAAACAAkAAAAAAAAAAAADAAkAAAAAAAAAAAAEAAkAAAAAAAAAAAAFAAkAAAAAAAAAAAAGAAkAAAAAAAAAAAAHAAkAAAAAAAAAAAAIAAkAAAAAAAAAAAAJAAkAAAAAAAAAAAAKAAkAAAAAAAAAAAALAAkAAAAAAAAAAAAMAAkAAAAAAAAAAAANAAkAAAAAAAAAAAAOAAkAAAAAAAAAAAAPAAkAAAAAAAAAAAAQAAkAAAAAAAAAAAASAAkAAAAAAAAAAAARAAkAAAAAAAAAAAASAAgAAAAAAAAAAAASAAcAAAAAAAAAAAASAAYAAAAAAAAAAAASAAUAAAAAAAAAAAASAAQAAAAAAAAAAAASAAMAAAAAAAAAAAASAAIAAAAAAAAAAAASAAEAAAAAAAAAAAARAAEAAAAAAAAAAAAQAAEAAAAAAAAAAAAPAAEAAAAAAAAAAAAOAAEAAAAAAAAAAAADAAEAAAAAAAAAAAAEAAEAAAAAAAAAAAAFAAEAAAAAAAAAAAABAAIAAAAAAAAAAAABAAMAAAAAAAAAAAABAAQAAAAAAAAAAAABAAUAAAAAAAAAAAABAAYAAAAAAAAAAAABAAcAAAAAAAAAAAABAAgAAAAAAAAAAAANAAgAAAAAAAAAAAAGAAgAAAAAAAAAAAAHAAYAAAAAAAAAAAAJAAYAAAAAAAAAAAAIAAYAAAAAAAAAAAAKAAYAAAAAAAAAAAALAAYAAAAAAAAAAAAMAAYAAAAAAAAAAAAJAAcAAAAAAAAAAAAJAAgAAAAAAAAAAAAFAAUAAAAAAAAAAAAEAAUAAAAAAAAAAAADAAUAAAAAAAAAAAACAAUAAAAAAAAAAAAOAAUAAAAAAAAAAAAPAAUAAAAAAAAAAAAQAAUAAAAAAAAAAAARAAUAAAAAAAAAAAA=")
+tile_set = SubResource("TileSet_tlwt5")
+
+[node name="Spawns" type="Node2D" parent="."]
+
+[node name="Player 1" type="Marker2D" parent="Spawns"]
+position = Vector2(95, 91)
+rotation = 1.5708
+
+[node name="Player 2" type="Marker2D" parent="Spawns"]
+position = Vector2(1183, 92)
+rotation = 3.14159
+
+[node name="Player 3" type="Marker2D" parent="Spawns"]
+position = Vector2(99, 608)
+
+[node name="Player 4" type="Marker2D" parent="Spawns"]
+position = Vector2(1185, 608)
+rotation = 4.71239
+
+[node name="CanvasLayer" type="CanvasLayer" parent="."]
+
+[node name="Message Label" type="Label" parent="CanvasLayer"]
+offset_right = 1278.0
+offset_bottom = 701.0
+text = "WINNER"
+label_settings = SubResource("LabelSettings_tlwt5")
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="PowerupSpawnTimer" type="Timer" parent="."]
+wait_time = 10.0
+autostart = true
+
+[node name="MusicPlayer" type="AudioStreamPlayer" parent="."]
+stream = ExtResource("5_4teai")
+volume_db = -8.0
+bus = &"Music"
+
+[node name="ReboundSound" type="AudioStreamPlayer2D" parent="."]
+stream = ExtResource("6_37rwa")
+bus = &"SFX"

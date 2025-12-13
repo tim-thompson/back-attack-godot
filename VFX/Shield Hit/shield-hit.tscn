@@ -1,0 +1,19 @@
+[gd_scene load_steps=3 format=3 uid="uid://bq1sto6dmeeqh"]
+
+[ext_resource type="Script" uid="uid://bey5c5uvftngm" path="res://VFX/Shield Hit/shield_hit.gd" id="1_hmoxu"]
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_jbss4"]
+particle_flag_disable_z = true
+initial_velocity_min = 200.0
+initial_velocity_max = 200.0
+gravity = Vector3(0, 98, 0)
+color = Color(0.721221, 1, 0.995472, 1)
+
+[node name="Shield Hit" type="GPUParticles2D"]
+emitting = false
+amount = 10
+lifetime = 0.4
+one_shot = true
+explosiveness = 0.9
+process_material = SubResource("ParticleProcessMaterial_jbss4")
+script = ExtResource("1_hmoxu")

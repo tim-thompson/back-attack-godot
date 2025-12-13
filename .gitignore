@@ -1,0 +1,58 @@
+# ---------------------------------
+# Godot-specific
+# ---------------------------------
+# Godot 4+ cache folder
+.godot/
+
+# Godot 3+ import cache
+.import/
+
+# Export presets (often contain keystore passwords/secrets)
+# If you want to version your export config but keep secrets local,
+# remove this line and be careful not to commit private keys.
+export_presets.cfg
+
+# Imported translations (generated from CSVs)
+*.translation
+
+# ---------------------------------
+# C# / .NET / Mono
+# ---------------------------------
+# Mono-specific build/cache folders
+.mono/
+data_*/
+mono_crash.*.json
+
+# C# build artifacts (if using Godot with C#)
+/bin/
+/obj/
+
+# ---------------------------------
+# Builds & Exports
+# ---------------------------------
+# Exported binaries
+*.exe
+*.pck
+*.zip
+*.apk
+*.aab
+*.dmg
+
+# ---------------------------------
+# IDEs & Editors
+# ---------------------------------
+# VS Code
+.vscode/
+
+# Visual Studio
+.vs/
+
+# JetBrains (Rider)
+.idea/
+*.sln.DotSettings.user
+
+# MacOS
+.DS_Store
+
+# Windows
+Thumbs.db
