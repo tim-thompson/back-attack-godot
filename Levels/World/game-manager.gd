@@ -9,12 +9,21 @@ extends Node2D
 @onready var spawns: Node2D = $Spawns
 @onready var ui_label: Label = $"CanvasLayer/Message Label"
 @onready var rebound_sound: AudioStreamPlayer2D = $ReboundSound
+@onready var game_over_menu: VBoxContainer = $CanvasLayer/GameOverMenu
+@onready var play_again_btn: Button = $CanvasLayer/GameOverMenu/PlayAgainButton
+@onready var quit_btn: Button = $CanvasLayer/GameOverMenu/QuitButton
 
 # STATE
 var active_players: Array = []
 var is_game_active: bool = false
 
 func _ready() -> void:
+	# Connect UI buttons
+	if play_again_btn:
+		play_again_btn.pressed.connect(_on_play_again_pressed)
+	if quit_btn:
+		quit_btn.pressed.connect(_on_quit_pressed)
+
 	# Preload rebound sound to prevent audio hitching
 	if rebound_sound and rebound_sound.stream:
 		rebound_sound.play()
@@ -31,18 +40,44 @@ func _input(event: InputEvent) -> void:
 		get_tree().change_scene_to_file("res://UI/MainMenu/main_menu.tscn")
 
 func start_new_round() -> void:
+	# 0. UI CLEANUP
+	ui_label.hide()
+	game_over_menu.visible = false
+	
 	# 1. CLEANUP: Remove old players if any exist
 	get_tree().call_group("players", "queue_free")
 	active_players.clear()
 	
+	# 1.5. CLEANUP: Remove all powerups & Reset Timer
+	for child in get_children():
+		if child is Powerup:
+			child.queue_free()
+	
+	$PowerupSpawnTimer.stop()
+	$PowerupSpawnTimer.start()
+	
 	# 2. SPAWN PLAYERS
 	var markers = spawns.get_children()
 	
-	for i in range(markers.size()):
+	for i in range(PlayerConfig.players.size()): # Iterate based on configured players
+		var player_data = PlayerConfig.players[i]
 		var marker = markers[i]
 		var p_id = i + 1
 		
-		var player = player_scene.instantiate()
+		var player
+		if player_data.type == "human":
+			player = player_scene.instantiate()
+			player.device_id = player_data.device_id
+			# Set input for human players
+			player.input_locked = true # Lock initially, unlocked after countdown
+		elif player_data.type == "ai":
+			# For now, AI players will also use the same player scene, but without input. 
+			# We will implement actual AI logic later.
+			player = player_scene.instantiate()
+			player.is_ai = true # Custom property to identify AI players
+			player.input_locked = true # AI players are also locked initially
+			print("Spawning AI player %d" % p_id)
+		
 		player.position = marker.position
 		
 		# Set Up Player Data
@@ -53,9 +88,6 @@ func start_new_round() -> void:
 		
 		# Connect Signal
 		player.player_eliminated.connect(_on_player_eliminated)
-		
-		# Lock them initially
-		player.input_locked = true
 		
 		add_child(player)
 		active_players.append(p_id)
@@ -77,8 +109,9 @@ func start_new_round() -> void:
 	ui_label.text = "GO!"
 	is_game_active = true
 	
-	# Play game start sound
-	$MusicPlayer.play()
+	# Play game start sound if not already playing
+	if not $MusicPlayer.playing:
+		$MusicPlayer.play()
 
 	# Unlock all players
 	get_tree().call_group("players", "set", "input_locked", false)
@@ -101,6 +134,9 @@ func _on_player_eliminated(id: int) -> void:
 func end_round() -> void:
 	is_game_active = false
 	
+	# Lock inputs immediately to prevent accidental actions during menu
+	get_tree().call_group("players", "set", "input_locked", true)
+	
 	var winner_text = "DRAW!"
 	if active_players.size() == 1:
 		winner_text = "PLAYER " + str(active_players[0]) + " WINS!"
@@ -108,9 +144,16 @@ func end_round() -> void:
 	ui_label.text = winner_text
 	ui_label.show()
 	
-	# Wait 3 seconds then restart
-	await get_tree().create_timer(3.0).timeout
+	# Show Game Over Menu after a delay
+	await get_tree().create_timer(2.0).timeout
+	game_over_menu.visible = true
+	play_again_btn.grab_focus()
+
+func _on_play_again_pressed() -> void:
 	start_new_round()
+
+func _on_quit_pressed() -> void:
+	get_tree().change_scene_to_file("res://UI/MainMenu/main_menu.tscn")
 
 func spawn_random_powerup() -> void:
 	if powerup_scenes.is_empty(): return

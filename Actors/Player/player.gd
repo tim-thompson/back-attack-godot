@@ -7,6 +7,7 @@ signal player_eliminated(id)
 @export var tile_map: TileMapLayer 
 @export var input_buffer_time: float = 0.75 
 @export var player_id: int = 1 
+@export var device_id: int = -1 # NEW: Device ID for human players (-1 for AI/unassigned)
 @export var bullet_scene: PackedScene 
 @export var explosion_vfx: PackedScene
 @export var shield_hit_vfx: PackedScene
@@ -24,6 +25,9 @@ var is_moving: bool = false
 var bounce_cooldown: float = 0.0
 var input_locked: bool = true
 var is_resolving_collision: bool = false  # Prevent multiple collision resolutions in same frame
+var is_ai: bool = false # NEW: Flag for AI players
+var recent_positions: Array = [] # To detect loops
+var loop_break_cooldown: float = 0.0 # Timer to force random movement
 
 # --- COMBAT STATE ---
 var shoot_cooldown: float = 0.0
@@ -64,7 +68,13 @@ func _ready() -> void:
 	add_child(speed_boost_timer)
 
 func _physics_process(delta: float) -> void:
-	handle_input()
+	if loop_break_cooldown > 0:
+		loop_break_cooldown -= delta
+
+	if is_ai:
+		ai_handle_movement(delta)
+	else:
+		handle_input()
 	
 	if bounce_cooldown > 0: 
 		bounce_cooldown -= delta
@@ -92,7 +102,7 @@ func start_round() -> void:
 		.set_ease(Tween.EASE_OUT)
 
 func handle_input() -> void:
-	if input_locked: return
+	if input_locked or is_ai: return # Skip if AI
 	var prefix = "p" + str(player_id) + "_"
 	
 	# Movement Input
@@ -202,8 +212,11 @@ func move_along_rail(delta: float) -> void:
 	
 	position = position.move_toward(target_position, move_step)
 	
-	if position.distance_to(target_position) < 1.0:
-		position = target_position
+	if position.is_equal_approx(target_position):
+		position = target_position # Ensure exact snap to target position
+		
+		# Snap to tile center after reaching target, before determining next move
+		snap_to_tile_center()
 		
 		# 1. Buffered Turn
 		if is_input_fresh() and next_direction != Vector2.ZERO and can_move_in_direction(next_direction):
@@ -244,6 +257,9 @@ func is_input_fresh() -> bool:
 	return time_diff <= input_buffer_time
 
 func start_moving_in_direction(dir: Vector2) -> void:
+	# Ensure we're perfectly aligned to tile center before starting a new direction
+	snap_to_tile_center()
+	
 	current_direction = dir
 	update_sprite_rotation()
 	target_position = position + (current_direction * tile_map.tile_set.tile_size.x)
@@ -480,3 +496,330 @@ func _play_destruction_sound() -> void:
 func _get_game_manager() -> Node:
 	# Get the game manager (World node) - players are direct children of World
 	return get_parent()
+
+func ai_handle_movement(_delta: float) -> void:
+	if input_locked: return
+	
+	var is_at_risk = _is_at_risk()
+	var can_turn = not is_moving or position.is_equal_approx(target_position) or position.distance_to(target_position) < 1.0
+
+	# Loop Detection Logic
+	if can_turn and is_moving:
+		_update_position_history()
+		if _detect_loop():
+			loop_break_cooldown = 2.0 # Force random movement for 2 seconds
+			recent_positions.clear() # Reset history
+
+	# PRIORITY 0: Break Loops
+	if loop_break_cooldown > 0 and can_turn:
+		var all_directions = [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]
+		var valid_turns = []
+		for dir in all_directions:
+			if dir != -current_direction and can_move_in_direction(dir):
+				valid_turns.append(dir)
+		
+		if valid_turns.size() > 0:
+			# Pick a random valid turn to break the pattern
+			start_moving_in_direction(valid_turns.pick_random())
+			return
+
+	# PRIORITY 1: If in danger, get out of the way ASAP
+	if is_at_risk:
+		if can_turn:
+			var best_escape_dir = _find_best_escape_direction()
+			if best_escape_dir != Vector2.ZERO and best_escape_dir != -current_direction:
+				start_moving_in_direction(best_escape_dir)
+				return
+		# If can't turn yet but in danger, ensure we keep moving forward
+		elif not is_moving and can_move_in_direction(current_direction):
+			start_moving_in_direction(current_direction)
+			return
+	
+	# PRIORITY 2: If not in danger and at a junction, choose best direction based on pursuit and powerups
+	if not is_at_risk and can_turn:
+		var best_dir = _calculate_weighted_direction()
+		if best_dir != Vector2.ZERO and best_dir != -current_direction:
+			start_moving_in_direction(best_dir)
+			return
+
+	# Fallback: If current direction is blocked or leads to a dead end, pick a new direction
+	if can_turn:
+		if not can_move_in_direction(current_direction) or get_forced_turn_direction() == Vector2.ZERO:
+			var all_directions = [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]
+			var valid_turns = []
+			for dir in all_directions:
+				if dir != -current_direction and can_move_in_direction(dir):
+					valid_turns.append(dir)
+			
+			if valid_turns.size() > 0:
+				start_moving_in_direction(valid_turns.pick_random())
+			elif can_move_in_direction(current_direction):
+				start_moving_in_direction(current_direction)
+		elif not is_moving and can_move_in_direction(current_direction):
+			start_moving_in_direction(current_direction)
+	
+	# AI Shooting (intelligent)
+	if _has_line_of_sight_to_player_back():
+		fire_bullet()
+
+func _find_best_escape_direction() -> Vector2:
+	var all_directions = [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]
+	var valid_directions = []
+	
+	# Get all valid directions (excluding going backwards)
+	for dir in all_directions:
+		if dir != -current_direction and can_move_in_direction(dir):
+			valid_directions.append(dir)
+	
+	if valid_directions.is_empty():
+		return Vector2.ZERO
+	
+	# Score each direction: prefer directions that don't put us in danger from other players
+	var best_dir = valid_directions[0]
+	var best_score = -1.0
+	
+	for dir in valid_directions:
+		var score = 1.0
+		# Check if this direction would put us at risk from other players
+		var test_position = position + (dir * tile_map.tile_set.tile_size.x)
+		if _would_be_at_risk_at_position(test_position, dir):
+			score = 0.0 # This direction is dangerous
+		
+		if score > best_score:
+			best_score = score
+			best_dir = dir
+	
+	return best_dir
+
+func _would_be_at_risk_at_position(test_pos: Vector2, test_dir: Vector2) -> bool:
+	var players = get_tree().get_nodes_in_group("players")
+	var space_state = get_world_2d().direct_space_state
+	var max_threat_distance = tile_map.tile_set.tile_size.x * 10
+	
+	for p in players:
+		if p == self or not is_instance_valid(p) or not p.is_inside_tree() or not p.is_moving: continue
+		
+		var to_test_pos = test_pos - p.position
+		if to_test_pos.length() > max_threat_distance: continue
+		
+		var angle_from_enemy = p.current_direction.angle_to(to_test_pos.normalized())
+		if abs(angle_from_enemy) > deg_to_rad(15): continue
+		
+		var dot_product = p.current_direction.dot(test_dir)
+		if dot_product < 0.7: continue
+		
+		var query = PhysicsRayQueryParameters2D.new()
+		query.from = p.position
+		query.to = test_pos
+		query.collide_with_areas = false
+		query.collide_with_bodies = true
+		query.exclude = [self, p]
+		
+		var result = space_state.intersect_ray(query)
+		if result.is_empty():
+			return true
+	
+	return false
+
+func _update_position_history() -> void:
+	var current_tile = tile_map.local_to_map(position)
+	recent_positions.append(current_tile)
+	if recent_positions.size() > 10: # Keep track of last 10 tiles
+		recent_positions.pop_front()
+
+func _detect_loop() -> bool:
+	if recent_positions.size() < 10: return false
+	
+	# Check if we have visited the same tile multiple times recently
+	# Simple heuristic: if we have visited 3 unique tiles in the last 10 steps, we might be looping
+	# Better heuristic: Check for repeating sub-sequences?
+	# Let's try: Count how many times the current tile appears in history
+	var current_tile = recent_positions.back()
+	var count = 0
+	for pos in recent_positions:
+		if pos == current_tile:
+			count += 1
+	
+	return count >= 3 # If we've been here 3 times recently, assume loop
+
+func _calculate_weighted_direction() -> Vector2:
+	var all_directions = [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]
+	var best_dir = Vector2.ZERO
+	var best_score = -INF
+	
+	var nearest_player = _find_nearest_player()
+	var nearest_powerup = _find_nearest_powerup()
+	
+	# Pre-calculate target positions if they exist
+	var target_back_pos = Vector2.ZERO
+	if nearest_player:
+		target_back_pos = nearest_player.position - (nearest_player.current_direction * tile_map.tile_set.tile_size.x * 2)
+	
+	for dir in all_directions:
+		if dir == -current_direction: continue
+		if not can_move_in_direction(dir): continue
+		
+		var score = 0.0
+		var test_pos = position + (dir * tile_map.tile_set.tile_size.x)
+		
+		# 1. Pursuit Score (Weight: 1.0)
+		if nearest_player:
+			var dir_to_target_back = (target_back_pos - position).normalized()
+			var alignment = dir.dot(dir_to_target_back)
+			score += alignment * 1.0
+		
+		# 2. Powerup Score (Weight: 1.5 - attractive if close)
+		if nearest_powerup:
+			var dist_to_powerup = position.distance_to(nearest_powerup.position)
+			if dist_to_powerup < tile_map.tile_set.tile_size.x * 10: # Only care if reasonably close
+				var dir_to_powerup = (nearest_powerup.position - position).normalized()
+				var alignment = dir.dot(dir_to_powerup)
+				# Increase attraction as we get closer
+				var distance_factor = 1.0 - (dist_to_powerup / (tile_map.tile_set.tile_size.x * 10))
+				score += alignment * 1.5 * distance_factor
+		
+		# 3. Safety Score (Weight: 2.0 - strong avoidance of immediate danger)
+		if _would_be_at_risk_at_position(test_pos, dir):
+			score -= 2.0
+			
+		# 4. Continuity Score (Weight: 0.2) - Slight preference for straight lines to avoid jitter
+		if dir == current_direction:
+			score += 0.2
+			
+		if score > best_score:
+			best_score = score
+			best_dir = dir
+			
+	return best_dir
+
+func _find_nearest_powerup() -> Area2D:
+	# Powerups are children of the World node (game manager), same as players
+	var world = get_parent()
+	var nearest = null
+	var nearest_dist = INF
+	
+	for child in world.get_children():
+		if child is Area2D and child.has_method("apply_effect"): # Identifies it as a Powerup
+			var dist = position.distance_to(child.position)
+			if dist < nearest_dist:
+				nearest_dist = dist
+				nearest = child
+				
+	return nearest
+
+func _find_nearest_player() -> Node2D:
+	var players = get_tree().get_nodes_in_group("players")
+	var nearest = null
+	var nearest_distance = INF
+	
+	for p in players:
+		if p == self or not is_instance_valid(p) or not p.is_inside_tree() or not p.is_moving: continue
+		
+		var distance = position.distance_to(p.position)
+		if distance < nearest_distance:
+			nearest_distance = distance
+			nearest = p
+	
+	return nearest
+
+func _calculate_pursuit_direction(target: Node2D) -> Vector2:
+	if not target: return Vector2.ZERO
+	
+	# Calculate direction to get behind the target
+	# We want to be behind them, so we aim for a position behind their current position
+	var target_back_pos = target.position - (target.current_direction * tile_map.tile_set.tile_size.x * 2)
+	
+	# Find the best direction that gets us closer to being behind the target
+	var all_directions = [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]
+	var best_dir = current_direction
+	var best_score = -INF
+	
+	for dir in all_directions:
+		if dir == -current_direction: continue
+		if not can_move_in_direction(dir): continue
+		
+		# Score based on:
+		# 1. How well this direction moves us toward the target's back
+		# 2. How well this direction aligns with getting behind them
+		var dir_to_target_back = (target_back_pos - position).normalized()
+		var alignment_score = dir.dot(dir_to_target_back)
+		
+		# Prefer directions that move us toward the target's back
+		var score = alignment_score
+		
+		if score > best_score:
+			best_score = score
+			best_dir = dir
+	
+	return best_dir
+
+func _is_at_risk() -> bool:
+	var players = get_tree().get_nodes_in_group("players")
+	var space_state = get_world_2d().direct_space_state
+	var max_threat_distance = tile_map.tile_set.tile_size.x * 10 # How far to look for threats
+
+	for p in players:
+		if p == self or not is_instance_valid(p) or not p.is_inside_tree() or not p.is_moving: continue
+		
+		# 1. Check if the other player is behind me and facing me (threat position)
+		var to_self = position - p.position
+		if to_self.length() > max_threat_distance: continue
+		
+		var angle_from_enemy_to_me = p.current_direction.angle_to(to_self.normalized())
+		if abs(angle_from_enemy_to_me) > deg_to_rad(15): continue # Enemy not facing me directly
+		
+		var dot_product_enemy_to_my_back = p.current_direction.dot(current_direction) # If > 0, enemy is facing my back
+		if dot_product_enemy_to_my_back < 0.7: continue # Enemy is not aiming at my back
+		
+		# 2. Raycast to check for obstructions between the enemy player and my back
+		var query = PhysicsRayQueryParameters2D.new()
+		query.from = p.position
+		query.to = position # Aim for my center
+		query.collide_with_areas = false
+		query.collide_with_bodies = true
+		query.exclude = [self, p] # Exclude self and enemy player
+		
+		var result = space_state.intersect_ray(query)
+		
+		if result.is_empty(): # No obstruction, I'm at risk!
+			return true
+	return false
+
+func _has_line_of_sight_to_player_back() -> bool:
+	var players = get_tree().get_nodes_in_group("players")
+	var space_state = get_world_2d().direct_space_state
+	var max_distance = tile_map.tile_set.tile_size.x * 25 # Increased range for AI sight (was 15)
+	
+	for p in players:
+		if p == self or not is_instance_valid(p) or not p.is_inside_tree() or not p.is_moving: continue # Only target active, moving players
+		
+		# 1. Check if the player is roughly in front of me and within a reasonable range
+		var to_player = p.position - position
+		var distance = to_player.length()
+		if distance > max_distance: continue
+		
+		# Adjust angle tolerance based on distance (more lenient for far targets)
+		var max_angle = deg_to_rad(15) if distance < tile_map.tile_set.tile_size.x * 10 else deg_to_rad(25)
+		var angle_to_player = current_direction.angle_to(to_player.normalized())
+		if abs(angle_to_player) > max_angle: continue
+		
+		# 2. Check if the player is showing their back
+		# If player's direction is roughly the same as the vector from me to them, they're moving away (showing back)
+		# More lenient for far-away targets
+		var min_dot = 0.5 if distance < tile_map.tile_set.tile_size.x * 10 else 0.3
+		var dot_product_with_player_dir = to_player.normalized().dot(p.current_direction)
+		if dot_product_with_player_dir < min_dot: continue # Player must be moving away from me (dot product should be positive and high)
+		
+		# 3. Raycast to check for obstructions (walls) between this AI and the target player
+		var query = PhysicsRayQueryParameters2D.new()
+		query.from = position
+		query.to = p.position
+		query.collide_with_areas = false
+		query.collide_with_bodies = true
+		query.exclude = [self, p] # Exclude self and target player
+		
+		var result = space_state.intersect_ray(query)
+		
+		if result.is_empty(): # No obstruction, clear shot to their back!
+			return true
+	return false

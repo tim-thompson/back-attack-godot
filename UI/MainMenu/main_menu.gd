@@ -3,6 +3,7 @@ extends Control
 # PRELOAD the game world so it's ready to swap instantly
 # Make sure this path matches exactly where you moved your World.tscn!
 const WORLD_SCENE_PATH = "res://Levels/World/world.tscn"
+const PLAYER_SELECTION_SCENE_PATH = "res://UI/PlayerSelection/player_selection.tscn"
 
 @export var settings_menu_scene: PackedScene
 
@@ -34,7 +35,7 @@ func _ready() -> void:
 
 func _on_play_pressed() -> void:
 	# The Magic Line: Swaps the current scene for the Game World
-	get_tree().change_scene_to_file(WORLD_SCENE_PATH)
+	get_tree().change_scene_to_file(PLAYER_SELECTION_SCENE_PATH)
 
 func _on_quit_pressed() -> void:
 	get_tree().quit()
