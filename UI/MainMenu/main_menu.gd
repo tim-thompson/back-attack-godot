@@ -14,12 +14,16 @@ func _ready() -> void:
 	
 	# Let's assume you named the nodes "PlayButton" and "QuitButton" for clarity
 	var play_btn = find_child("PlayButton", true, false)
+	var online_btn = find_child("OnlineButton", true, false)
 	var quit_btn = find_child("QuitButton", true, false)
 	var settings_btn = find_child("SettingsButton", true, false)
 	
 	if play_btn: 
 		play_btn.pressed.connect(_on_play_pressed)
 		play_btn.focus_mode = Control.FOCUS_ALL
+	if online_btn: 
+		online_btn.pressed.connect(_on_online_pressed)
+		online_btn.focus_mode = Control.FOCUS_ALL
 	if quit_btn: 
 		quit_btn.pressed.connect(_on_quit_pressed)
 		quit_btn.focus_mode = Control.FOCUS_ALL
@@ -36,6 +40,9 @@ func _ready() -> void:
 func _on_play_pressed() -> void:
 	# The Magic Line: Swaps the current scene for the Game World
 	get_tree().change_scene_to_file(PLAYER_SELECTION_SCENE_PATH)
+
+func _on_online_pressed() -> void:
+	get_tree().change_scene_to_file("res://UI/OnlineMenu/online_menu.tscn")
 
 func _on_quit_pressed() -> void:
 	get_tree().quit()

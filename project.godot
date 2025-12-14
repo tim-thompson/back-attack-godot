@@ -17,6 +17,7 @@ config/icon="res://icon.svg"
 
 [autoload]
 
+SteamNetwork="*res://Globals/steam_network.gd"
 PlayerConfig="*res://player_config.gd"
 
 [display]
@@ -172,3 +173,10 @@ p4_shoot={
 [rendering]
 
 renderer/rendering_method="mobile"
+
+[steam]
+
+initialization/app_id=0
+initialization/initialize_on_startup=false
+initialization/embed_callbacks=false
+multiplayer_peer/max_channels=4

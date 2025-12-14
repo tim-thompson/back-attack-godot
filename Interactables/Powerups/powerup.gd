@@ -4,6 +4,7 @@ class_name Powerup extends Area2D
 @onready var pickup_sound: AudioStreamPlayer2D = $PickupSound
 
 func _ready() -> void:
+	add_to_group("powerups")
 	# Play spawn sound
 	if spawn_sound:
 		spawn_sound.play()
@@ -16,6 +17,9 @@ func _ready() -> void:
 	# If your sprite is named "Sprite2D", change $Icon to $Sprite2D above
 
 func _on_area_entered(area: Area2D) -> void:
+	# Only Server handles pickups to prevent race conditions/cheating
+	if not multiplayer.is_server(): return
+
 	# Detect Player Hitbox
 	var player = area.get_parent()
 	
@@ -35,15 +39,26 @@ func _on_area_entered(area: Area2D) -> void:
 		# Apply effect immediately
 		apply_effect(player)
 		
-		# Play pickup sound and wait for it to finish before destroying
+		# HIDE VISUALS FOR EVERYONE ELSE TOO
+		rpc("hide_powerup")
+		
+		# Wait for the sound to finish playing (on Server)
+		# Note: Clients play their own sound via hide_powerup
 		if pickup_sound:
-			print("Playing pickup sound...")
-			pickup_sound.play()
-			# Wait for the sound to finish playing
 			await pickup_sound.finished
 		
-		queue_free() # Despawn after sound finishes
+		if is_inside_tree():
+			queue_free() # Despawn after sound finishes
+
+@rpc("call_local", "reliable")
+func hide_powerup() -> void:
+	if pickup_sound:
+		pickup_sound.play()
+
+	if has_node("Icon"): $Icon.visible = false
+	if has_node("Shadow"): $Shadow.visible = false
+	if has_node("CollisionShape2D"): $CollisionShape2D.set_deferred("disabled", true)
 
 # VIRTUAL FUNCTION: Overwrite this in specific scripts!
-func apply_effect(player: Node2D) -> void:
+func apply_effect(_player: Node2D) -> void:
 	print("Base powerup collected - no effect defined.")

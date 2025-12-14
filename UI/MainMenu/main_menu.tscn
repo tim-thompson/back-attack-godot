@@ -55,7 +55,11 @@ label_settings = SubResource("LabelSettings_t17p2")
 
 [node name="PlayButton" type="Button" parent="VBoxContainer"]
 layout_mode = 2
-text = "PLAY"
+text = "LOCAL PLAY"
+
+[node name="OnlineButton" type="Button" parent="VBoxContainer"]
+layout_mode = 2
+text = "ONLINE PLAY"
 
 [node name="SettingsButton" type="Button" parent="VBoxContainer"]
 layout_mode = 2
