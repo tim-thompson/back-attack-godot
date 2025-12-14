@@ -4,11 +4,12 @@ extends Node
 signal lobby_created(lobby_id)
 signal lobby_joined(lobby_id)
 signal player_list_changed
+signal friends_list_updated(friends_list)
 
 # DEV MODE TOGGLE
 # Set to false to use ENet (Localhost) for testing 2 instances on one machine.
 # Set to true to use Real Steam P2P Networking.
-var use_steam: bool = false 
+var use_steam: bool = true 
 
 var is_steam_running: bool = false
 var lobby_id: int = 0
@@ -25,21 +26,66 @@ func _ready() -> void:
 		print("DEV MODE: Using Localhost Networking (ENet).")
 		steam_username = "DevPlayer"
 
+func _create_steam_appid_file() -> void:
+	# Only create the file in exported builds, not in the editor
+	if OS.has_feature("editor"):
+		return
+	
+	# Get the executable directory path
+	var exe_path = OS.get_executable_path()
+	if exe_path.is_empty():
+		printerr("Could not determine executable path for steam_appid.txt")
+		return
+		
+	var exe_dir = exe_path.get_base_dir()
+	var appid_file_path = exe_dir.path_join("steam_appid.txt")
+	
+	# Check if file already exists
+	if FileAccess.file_exists(appid_file_path):
+		return
+	
+	# Create the file with the app ID (480 is Spacewar test app ID)
+	var file = FileAccess.open(appid_file_path, FileAccess.WRITE)
+	if file:
+		file.store_string("480")
+		file.close()
+		print("Created steam_appid.txt at: %s" % appid_file_path)
+	else:
+		printerr("Failed to create steam_appid.txt at: %s" % appid_file_path)
+
 func _initialize_steam() -> void:
 	# Check if Steam is available (GodotSteam is installed)
 	if not ClassDB.class_exists("Steam"):
 		printerr("GodotSteam not found! Please install the GDExtension.")
+		printerr("Make sure the GDExtension DLLs are included in your export.")
 		return
+	
+	# Ensure steam_appid.txt exists in the executable directory (required for exported builds)
+	_create_steam_appid_file()
 		
+	print("Initializing Steam...")
 	var init_response: Dictionary = Steam.steamInitEx(false, 480) # 480 is Spacewar (test app ID)
 	if init_response['status'] > 0:
-		print("Failed to initialize Steam: %s" % str(init_response))
+		printerr("Failed to initialize Steam: %s" % str(init_response))
+		printerr("Make sure:")
+		printerr("  1. Steam is running")
+		printerr("  2. steam_appid.txt exists in the executable directory")
+		printerr("  3. Steam API DLLs (steam_api64.dll) are in the executable directory")
 		return
 	
 	is_steam_running = true
 	steam_id = Steam.getSteamID()
 	steam_username = Steam.getPersonaName()
-	print("Steam initialized: %s (ID: %s)" % [steam_username, steam_id])
+	print("Steam initialized successfully: %s (ID: %s)" % [steam_username, steam_id])
+	
+	# Check if overlay is available (note: overlay doesn't work in editor)
+	if OS.has_feature("editor"):
+		print("NOTE: Steam overlay does not work in the editor. It will work in exported builds.")
+	else:
+		var overlay_enabled = Steam.isOverlayEnabled()
+		print("Steam overlay enabled: %s" % overlay_enabled)
+		if not overlay_enabled:
+			print("WARNING: Steam overlay is disabled. Enable it in Steam Settings > In-Game")
 	
 	# Connect Steam Signals
 	Steam.lobby_created.connect(_on_lobby_created)
@@ -190,7 +236,112 @@ func _on_p2p_session_request(remote_id: int) -> void:
 func _on_p2p_session_connect_fail(remote_id: int, session_error: int) -> void:
 	printerr("P2P connection failed with user %s. Error: %s" % [remote_id, session_error])
 
+# --- FRIENDS LIST ---
+
+func get_friends_list() -> Array:
+	# Returns an array of friend dictionaries: { "steam_id": int, "name": String, "state": int }
+	if not is_steam_running:
+		return []
+	
+	var friends = []
+	var friend_count = Steam.getFriendCount(Steam.FRIEND_FLAG_IMMEDIATE)
+	
+	for i in range(friend_count):
+		var friend_id = Steam.getFriendByIndex(i, Steam.FRIEND_FLAG_IMMEDIATE)
+		var friend_name = Steam.getFriendPersonaName(friend_id)
+		var friend_state = Steam.getFriendPersonaState(friend_id)
+		
+		# Only show friends who are online/away/busy (not offline)
+		if friend_state != Steam.PERSONA_STATE_OFFLINE:
+			friends.append({
+				"steam_id": friend_id,
+				"name": friend_name,
+				"state": friend_state
+			})
+	
+	return friends
+
+func invite_friend_to_lobby(friend_steam_id: int) -> void:
+	if not is_steam_running:
+		printerr("Cannot invite friend: Steam is not running!")
+		return
+	
+	if lobby_id == 0:
+		printerr("Cannot invite friend: No active lobby!")
+		return
+	
+	print("Inviting friend %s to lobby %s" % [friend_steam_id, lobby_id])
+	
+	# Try inviteUserToGame - this sends a game invite with connection info
+	# The connection string format: "lobby_id:XXXXX" or just the lobby ID as string
+	var connect_string = "lobby:" + str(lobby_id)
+	
+	# Check if the function exists
+	if Steam.has_method("inviteUserToGame"):
+		var result = Steam.inviteUserToGame(friend_steam_id, connect_string)
+		if result:
+			print("Invite sent successfully to friend via inviteUserToGame")
+		else:
+			printerr("Failed to send invite via inviteUserToGame")
+	else:
+		printerr("inviteUserToGame function not available in GodotSteam!")
+		printerr("Your GodotSteam version might be outdated or missing Friends API.")
+
 # --- HELPER ---
 func open_invite_menu() -> void:
-	if is_steam_running:
-		Steam.activateGameOverlayInviteDialog(lobby_id)
+	print("=== Invite Menu Debug ===")
+	print("Steam running: %s" % is_steam_running)
+	print("Lobby ID: %s" % lobby_id)
+	print("Steam username: %s" % steam_username)
+	
+	if not is_steam_running:
+		printerr("Cannot open invite menu: Steam is not running!")
+		return
+	
+	if lobby_id == 0:
+		printerr("Cannot open invite menu: No active lobby! (lobby_id is 0)")
+		printerr("Make sure you've created or joined a lobby first.")
+		printerr("Try creating a new game or joining an existing one.")
+		return
+	
+	# Check if overlay is available
+	if not OS.has_feature("editor"):
+		var overlay_enabled = Steam.isOverlayEnabled()
+		if not overlay_enabled:
+			printerr("WARNING: Steam overlay is disabled!")
+			printerr("Please enable it in: Steam > Settings > In-Game > Enable Steam Overlay")
+			# Try to open overlay anyway, sometimes it still works
+		else:
+			print("Steam overlay is enabled")
+	
+	print("Attempting to open invite dialog for lobby: %s" % lobby_id)
+	Steam.activateGameOverlayInviteDialog(lobby_id)
+	print("✓ Invite dialog call completed")
+	print("If you don't see the invite dialog:")
+	print("  1. Try pressing Shift+Tab to open the Steam overlay manually")
+	print("  2. Make sure Steam overlay is enabled in Steam Settings > In-Game")
+	print("  3. Check that you're in a valid lobby (lobby_id: %s)" % lobby_id)
+	print("  4. Restart Steam if the overlay still doesn't work")
+
+func open_steam_overlay() -> void:
+	if not is_steam_running:
+		printerr("Cannot open Steam overlay: Steam is not running!")
+		return
+	
+	if OS.has_feature("editor"):
+		printerr("Steam overlay does not work in the editor. Export the game to test overlay functionality.")
+		return
+	
+	var overlay_enabled = Steam.isOverlayEnabled()
+	if not overlay_enabled:
+		printerr("WARNING: Steam overlay is disabled!")
+		printerr("Please enable it in: Steam > Settings > In-Game > Enable Steam Overlay")
+	
+	print("Opening Steam overlay...")
+	Steam.activateGameOverlay("")
+	print("✓ Steam overlay call completed")
+	print("If you don't see the overlay:")
+	print("  1. Make sure Steam overlay is enabled in Steam Settings > In-Game")
+	print("  2. Try pressing Shift+Tab manually")
+	print("  3. Check if other games can open the overlay")
+	print("  4. Restart Steam if needed")

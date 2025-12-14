@@ -145,11 +145,19 @@ func _setup_identity_label() -> void:
 		add_child(identity_label)
 
 func _setup_name_label() -> void:
-	# Show name label for OTHER players (not local, not AI)
+	# Show name label for OTHER players (not local player)
 	# Use the player_name that was set during spawn
-	if not is_multiplayer_authority() and not is_ai and player_name != "":
+	# For AI players, always show "AI Player" if name is empty
+	var display_name = player_name
+	if display_name == "" and is_ai:
+		display_name = "AI Player"
+	
+	# Debug: Print info about label setup
+	print("[Name Label] Player %s: is_ai=%s, authority=%s, player_name='%s', display_name='%s'" % [player_id, is_ai, is_multiplayer_authority(), player_name, display_name])
+	
+	if not is_multiplayer_authority() and display_name != "":
 		name_label = Label.new()
-		name_label.text = player_name
+		name_label.text = display_name
 		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		name_label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 		
@@ -163,7 +171,7 @@ func _setup_name_label() -> void:
 		
 		# Position above player (slightly lower than "YOU" label)
 		# Adjust X offset based on text length for better centering
-		var text_width = player_name.length() * 8 # Approximate width
+		var text_width = display_name.length() * 8 # Approximate width
 		name_label.position = Vector2(-text_width / 2, -55)
 		name_label.z_index = 99 # Below "YOU" label but still visible
 		

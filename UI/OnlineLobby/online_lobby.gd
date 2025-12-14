@@ -4,17 +4,25 @@ extends Control
 @onready var start_button = $Panel/VBoxContainer/StartButton
 @onready var invite_button = $Panel/VBoxContainer/InviteButton
 @onready var title_label = $Panel/VBoxContainer/TitleLabel
+@onready var friends_panel = $FriendsPanel
+@onready var friends_list = $FriendsPanel/VBoxContainer/FriendsList
+@onready var friends_close_button = $FriendsPanel/VBoxContainer/CloseButton
 
 var players_ready = {}
 
 func _ready() -> void:
 	start_button.pressed.connect(_on_start_pressed)
 	invite_button.pressed.connect(_on_invite_pressed)
+	friends_close_button.pressed.connect(_on_close_friends_pressed)
 	
 	# Connect Multiplayer Signals
 	multiplayer.peer_connected.connect(_on_peer_connected)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 	multiplayer.connected_to_server.connect(_on_connected_to_server)
+	
+	# Hide friends panel initially
+	if friends_panel:
+		friends_panel.visible = false
 	
 	# Clear previous player data when entering lobby
 	PlayerConfig.players.clear()
@@ -35,7 +43,57 @@ func _ready() -> void:
 			print("Client not yet connected to server...")
 
 func _on_invite_pressed() -> void:
-	SteamNetwork.open_invite_menu()
+	_show_friends_list()
+
+func _on_close_friends_pressed() -> void:
+	if friends_panel:
+		friends_panel.visible = false
+
+func _show_friends_list() -> void:
+	if not friends_panel:
+		printerr("Friends panel not found!")
+		return
+	
+	# Only host can invite
+	if not multiplayer.is_server():
+		print("Only the host can invite friends")
+		return
+	
+	# Clear existing friends list
+	for child in friends_list.get_children():
+		child.queue_free()
+	
+	# Get friends from Steam
+	var friends = SteamNetwork.get_friends_list()
+	
+	if friends.is_empty():
+		var no_friends_label = Label.new()
+		no_friends_label.text = "No online friends found"
+		no_friends_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		friends_list.add_child(no_friends_label)
+	else:
+		for friend in friends:
+			var friend_container = HBoxContainer.new()
+			
+			var friend_label = Label.new()
+			friend_label.text = friend["name"]
+			friend_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			friend_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			friend_container.add_child(friend_label)
+			
+			var invite_btn = Button.new()
+			invite_btn.text = "Invite"
+			invite_btn.pressed.connect(_on_invite_friend.bind(friend["steam_id"]))
+			friend_container.add_child(invite_btn)
+			
+			friends_list.add_child(friend_container)
+	
+	# Show the panel
+	friends_panel.visible = true
+
+func _on_invite_friend(friend_steam_id: int) -> void:
+	SteamNetwork.invite_friend_to_lobby(friend_steam_id)
+	print("Invited friend with Steam ID: %s" % friend_steam_id)
 
 func _on_start_pressed() -> void:
 	# Tell everyone to start the game

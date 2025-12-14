@@ -209,24 +209,39 @@ func start_new_round() -> void:
 	rpc("start_countdown")
 
 func _spawn_players_via_spawner() -> void:
-	print("Spawning players... Count: %s" % PlayerConfig.players.size())
 	var markers = spawns.get_children()
+	var human_count = PlayerConfig.players.size()
 	
-	for i in range(PlayerConfig.players.size()):
-		var player_data = PlayerConfig.players[i]
+	# Fill remaining slots with AI players to always have 4 players
+	var players_to_spawn = PlayerConfig.players.duplicate()
+	for i in range(human_count, 4):
+		players_to_spawn.append({
+			"type": "ai",
+			"peer_id": 1, # AI runs on server (host)
+			"device_id": -1,
+			"name": "AI Player"
+		})
+	
+	print("Spawning players... Human: %s, Total: %s" % [human_count, players_to_spawn.size()])
+	
+	for i in range(players_to_spawn.size()):
+		var player_data = players_to_spawn[i]
 		var marker = markers[i]
 		var p_id = i + 1
 		
-		print("Spawning Player %s (Peer: %s)" % [p_id, player_data.get("peer_id")])
+		var player_type = player_data.get("type", "human")
+		var peer_id = player_data.get("peer_id", 1)
+		
+		print("Spawning Player %s (Type: %s, Peer: %s)" % [p_id, player_type, peer_id])
 		
 		var initial_dir = Vector2.from_angle(marker.rotation).round()
 		
 		var spawn_data = {
 			"player_id": p_id,
-			"peer_id": player_data.get("peer_id", 1),
+			"peer_id": peer_id,
 			"position": marker.position,
 			"direction": initial_dir,
-			"type": player_data.type,
+			"type": player_type,
 			"device_id": player_data.get("device_id", -1),
 			"player_name": player_data.get("name", "Player " + str(p_id))
 		}
