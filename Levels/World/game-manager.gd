@@ -1,11 +1,17 @@
 extends Node2D
 
-# SETTINGS
-@export var player_scene: PackedScene # Drag player.tscn here!
-@export var tile_map: TileMapLayer    # Assign your TileMapLayer here!
-@export var powerup_scenes: Array[PackedScene] # Drag SpeedBoost.tscn here
+## Constants
+const MAX_PLAYERS: int = 4
+const COUNTDOWN_DELAY: float = 1.0
+const GAME_OVER_DISPLAY_TIME: float = 2.0
 
-# NODES
+## Exports
+@export_group("Scenes")
+@export var player_scene: PackedScene
+@export var tile_map: TileMapLayer
+@export var powerup_scenes: Array[PackedScene]
+
+## Node References
 @onready var spawns: Node2D = $Spawns
 @onready var ui_label: Label = $"CanvasLayer/Message Label"
 @onready var rebound_sound: AudioStreamPlayer2D = $ReboundSound
@@ -13,10 +19,8 @@ extends Node2D
 @onready var play_again_btn: Button = $CanvasLayer/GameOverMenu/PlayAgainButton
 @onready var quit_btn: Button = $CanvasLayer/GameOverMenu/QuitButton
 
-# UI STATE
+## State
 var waiting_label: Label
-
-# STATE
 var active_players: Array = []
 var is_game_active: bool = false
 var players_ready_for_game: Dictionary = {}
@@ -25,7 +29,16 @@ var player_spawner: MultiplayerSpawner
 var object_spawner: MultiplayerSpawner
 
 func _ready() -> void:
-	# Connect UI buttons
+	_setup_ui()
+	_preload_audio()
+	_setup_network_spawners()
+	
+	expected_player_count = PlayerConfig.players.size()
+	print("Game Manager: Expecting %s players." % expected_player_count)
+	
+	rpc_id(1, "client_ready_for_game")
+
+func _setup_ui() -> void:
 	if play_again_btn:
 		play_again_btn.pressed.connect(_on_play_again_pressed)
 	if quit_btn:
@@ -45,23 +58,15 @@ func _ready() -> void:
 	if quit_btn:
 		quit_btn.visible = multiplayer.is_server()
 
-	# Preload rebound sound to prevent audio hitching
+func _preload_audio() -> void:
 	if rebound_sound and rebound_sound.stream:
 		rebound_sound.play()
 		call_deferred("_stop_rebound_sound_preload")
-	
-	_setup_network_spawners()
-	
-	# Initial setup for expected players
-	expected_player_count = PlayerConfig.players.size()
-	print("Game Manager: Expecting %s players." % expected_player_count)
-	
-	# Notify server we are loaded
-	rpc_id(1, "client_ready_for_game")
 
 @rpc("any_peer", "call_local", "reliable")
 func client_ready_for_game() -> void:
-	if not multiplayer.is_server(): return
+	if not multiplayer.is_server():
+		return
 	
 	var sender_id = multiplayer.get_remote_sender_id()
 	print("Player %s is ready for game." % sender_id)
@@ -70,47 +75,37 @@ func client_ready_for_game() -> void:
 	_check_start_condition()
 
 func _check_start_condition() -> void:
-	if not multiplayer.is_server(): return
+	if not multiplayer.is_server():
+		return
 	
-	# We need to know how many peers we expect.
-	# PlayerConfig.players contains all players (including host).
-	# We should verify that we have a 'ready' signal from every peer involved.
-	
-	var all_ready = true
-	
-	# Check if all connected peers are ready
-	# Note: This simple check assumes all peers in PlayerConfig are distinct networked peers.
-	# If using local multiplayer (multiple players on one machine), we track by peer_id.
-	
+	# Collect unique peer IDs from PlayerConfig
 	var required_peers = []
 	for p_data in PlayerConfig.players:
 		var pid = p_data.get("peer_id")
 		if pid not in required_peers:
 			required_peers.append(pid)
-			
+	
+	# Check if all required peers are ready
+	var all_ready = true
 	for pid in required_peers:
 		if not players_ready_for_game.has(pid):
 			all_ready = false
 			break
-			
+	
 	if all_ready and not is_game_active and active_players.is_empty():
 		print("All players ready! Starting round...")
 		start_new_round()
 		$PowerupSpawnTimer.timeout.connect(spawn_random_powerup)
 
 func _setup_network_spawners() -> void:
-	# 1. PLAYER SPAWNER (Uses spawn_function for custom init)
+	# Player spawner for custom player initialization
 	player_spawner = MultiplayerSpawner.new()
-	# Spawn players as children of the World (this node) for cleaner hierarchy
-	# ".." relative to the spawner (which is a child of World) is World.
 	player_spawner.spawn_path = NodePath("..")
 	player_spawner.spawn_function = _spawn_player_custom
 	add_child(player_spawner)
 	
-	# 2. OBJECT SPAWNER (Simple scene replication for bullets/powerups)
-	# Reuse the class variable
+	# Object spawner for bullets and powerups
 	object_spawner = MultiplayerSpawner.new()
-	# Spawn objects as children of the World (this node)
 	object_spawner.spawn_path = NodePath("..")
 	object_spawner.spawn_function = _spawn_world_object
 	add_child(object_spawner)
@@ -177,47 +172,42 @@ func _spawn_player_custom(data: Variant) -> Node:
 
 func _input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
-		print("Back to menu")
 		get_tree().change_scene_to_file("res://UI/MainMenu/main_menu.tscn")
 
 func start_new_round() -> void:
-	# 0. UI CLEANUP
 	rpc("update_ui_state", "ready")
 	
-	# 1. CLEANUP: Remove old players if any exist
+	# Cleanup previous round
 	get_tree().call_group("players", "queue_free")
 	active_players.clear()
 	
-	# 1.5. CLEANUP: Remove all powerups & Reset Timer
 	if multiplayer.is_server():
-		# Use group for cleaner removal
-		get_tree().call_group("powerups", "queue_free")
-		
-		# Ensure we catch any that might not be in the group yet or were missed (fallback)
-		for child in get_children():
-			if child is Powerup:
-				child.queue_free()
-		
-		$PowerupSpawnTimer.stop()
-		$PowerupSpawnTimer.start()
-	
-	# 2. SPAWN PLAYERS (HOST ONLY)
-	if multiplayer.is_server():
+		_cleanup_powerups()
 		_spawn_players_via_spawner()
-
-	# 3. COUNTDOWN SEQUENCE
+	
 	rpc("start_countdown")
+
+func _cleanup_powerups() -> void:
+	get_tree().call_group("powerups", "queue_free")
+	
+	# Fallback: catch any powerups not in the group
+	for child in get_children():
+		if child is Powerup:
+			child.queue_free()
+	
+	$PowerupSpawnTimer.stop()
+	$PowerupSpawnTimer.start()
 
 func _spawn_players_via_spawner() -> void:
 	var markers = spawns.get_children()
 	var human_count = PlayerConfig.players.size()
 	
-	# Fill remaining slots with AI players to always have 4 players
+	# Fill remaining slots with AI players to always have MAX_PLAYERS
 	var players_to_spawn = PlayerConfig.players.duplicate()
-	for i in range(human_count, 4):
+	for i in range(human_count, MAX_PLAYERS):
 		players_to_spawn.append({
 			"type": "ai",
-			"peer_id": 1, # AI runs on server (host)
+			"peer_id": 1,  # AI runs on server (host)
 			"device_id": -1,
 			"name": "AI Player"
 		})
@@ -229,26 +219,17 @@ func _spawn_players_via_spawner() -> void:
 		var marker = markers[i]
 		var p_id = i + 1
 		
-		var player_type = player_data.get("type", "human")
-		var peer_id = player_data.get("peer_id", 1)
-		
-		print("Spawning Player %s (Type: %s, Peer: %s)" % [p_id, player_type, peer_id])
-		
-		var initial_dir = Vector2.from_angle(marker.rotation).round()
-		
 		var spawn_data = {
 			"player_id": p_id,
-			"peer_id": peer_id,
+			"peer_id": player_data.get("peer_id", 1),
 			"position": marker.position,
-			"direction": initial_dir,
-			"type": player_type,
+			"direction": Vector2.from_angle(marker.rotation).round(),
+			"type": player_data.get("type", "human"),
 			"device_id": player_data.get("device_id", -1),
 			"player_name": player_data.get("name", "Player " + str(p_id))
 		}
 		
-		# Spawn via MultiplayerSpawner
-		# This automatically replicates to all clients and calls _spawn_player_custom on them
-		var _player_node = player_spawner.spawn(spawn_data)
+		player_spawner.spawn(spawn_data)
 		active_players.append(p_id)
 
 @rpc("call_local", "reliable")
@@ -279,27 +260,24 @@ func start_countdown() -> void:
 	ui_label.text = "READY?"
 	ui_label.show()
 	
-	await get_tree().create_timer(1.0).timeout
+	await get_tree().create_timer(COUNTDOWN_DELAY).timeout
 	ui_label.text = "3"
-	await get_tree().create_timer(1.0).timeout
+	await get_tree().create_timer(COUNTDOWN_DELAY).timeout
 	ui_label.text = "2"
-	await get_tree().create_timer(1.0).timeout
+	await get_tree().create_timer(COUNTDOWN_DELAY).timeout
 	ui_label.text = "1"
-	await get_tree().create_timer(1.0).timeout
+	await get_tree().create_timer(COUNTDOWN_DELAY).timeout
 	
-	# 4. START GAME
 	ui_label.text = "GO!"
 	is_game_active = true
 	
-	# Play game start sound
 	if not $MusicPlayer.playing:
 		$MusicPlayer.play()
 
-	# Unlock inputs
 	if multiplayer.is_server():
 		rpc("unlock_inputs")
 	
-	await get_tree().create_timer(1.0).timeout
+	await get_tree().create_timer(COUNTDOWN_DELAY).timeout
 	ui_label.hide()
 
 @rpc("call_local", "reliable")
@@ -333,11 +311,11 @@ func trigger_game_over(final_players: Array) -> void:
 	var winner_text = "DRAW!"
 	if final_players.size() == 1:
 		winner_text = "PLAYER " + str(final_players[0]) + " WINS!"
-		
+	
 	ui_label.text = winner_text
 	ui_label.show()
 	
-	await get_tree().create_timer(2.0).timeout
+	await get_tree().create_timer(GAME_OVER_DISPLAY_TIME).timeout
 	update_ui_state("game_over")
 
 func _on_play_again_pressed() -> void:

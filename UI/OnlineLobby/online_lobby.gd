@@ -114,9 +114,7 @@ func _register_self() -> void:
 		"steam_id": SteamNetwork.steam_id,
 		"peer_id": multiplayer.get_unique_id()
 	}
-	# Register myself locally
 	_add_player_to_list(my_info)
-	# Tell others about me
 	rpc("register_player", my_info)
 
 func _on_peer_connected(id: int) -> void:
@@ -136,41 +134,34 @@ func _on_peer_disconnected(id: int) -> void:
 @rpc("any_peer", "reliable")
 func register_player(info: Dictionary) -> void:
 	var sender_id = multiplayer.get_remote_sender_id()
-	# Verify the info matches the sender? (Skip for now)
 	
 	print("Player registered: %s" % info["name"])
 	
-	# Store in PlayerConfig so the game knows about them
 	_add_player_to_list(info)
 	
-	# If I am the host, I should ensure this new player knows about everyone else
-	# AND ensure everyone else knows about the new player
 	if multiplayer.is_server():
-		# 1. Send existing players TO the new player
+		# Send existing players to the new player
 		for p in PlayerConfig.players:
 			if p.get("peer_id") != sender_id:
 				rpc_id(sender_id, "register_player", p)
 		
-		# 2. Send the new player TO existing players
+		# Send the new player to existing players
 		for p in PlayerConfig.players:
 			var pid = p.get("peer_id")
-			if pid != sender_id and pid != 1: # Don't send to self (Host) or back to sender
+			if pid != sender_id and pid != 1:
 				rpc_id(pid, "register_player", info)
 
 func _add_player_to_list(info: Dictionary) -> void:
-	# Check if already exists
 	for p in PlayerConfig.players:
 		if p.get("peer_id") == info["peer_id"]:
 			return
-			
-	# Add to PlayerConfig
-	# Adapt format to match PlayerConfig expectations
+	
 	var player_data = {
 		"type": "human",
 		"peer_id": info["peer_id"],
 		"steam_id": info["steam_id"],
 		"name": info["name"],
-		"device_id": -1 # Not a local device
+		"device_id": -1
 	}
 	
 	PlayerConfig.players.append(player_data)

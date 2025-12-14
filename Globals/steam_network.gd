@@ -1,22 +1,25 @@
 extends Node
 
-# Signal when P2P handshake is complete or lobby is joined
-signal lobby_created(lobby_id)
-signal lobby_joined(lobby_id)
-signal player_list_changed
-signal friends_list_updated(friends_list)
+## Signals emitted for lobby and networking events
+signal lobby_created(lobby_id: int)
+signal lobby_joined(lobby_id: int)
 
-# DEV MODE TOGGLE
-# Set to false to use ENet (Localhost) for testing 2 instances on one machine.
-# Set to true to use Real Steam P2P Networking.
-var use_steam: bool = true 
+## Constants
+const STEAM_TEST_APP_ID: int = 480  # Spacewar test app ID
+const DEV_MODE_USERNAME: String = "DevPlayer"
+const ENET_PORT: int = 7777
+const MAX_LOBBY_PLAYERS: int = 4
 
+## Configuration
+## Set to false to use ENet (localhost) for testing multiple instances on one machine.
+## Set to true to use real Steam P2P networking.
+@export var use_steam: bool = true
+
+## State
 var is_steam_running: bool = false
 var lobby_id: int = 0
 var steam_username: String = ""
 var steam_id: int = 0
-
-# Networking
 var multiplayer_peer: MultiplayerPeer
 
 func _ready() -> void:
@@ -44,10 +47,10 @@ func _create_steam_appid_file() -> void:
 	if FileAccess.file_exists(appid_file_path):
 		return
 	
-	# Create the file with the app ID (480 is Spacewar test app ID)
+	# Create the file with the app ID
 	var file = FileAccess.open(appid_file_path, FileAccess.WRITE)
 	if file:
-		file.store_string("480")
+		file.store_string(str(STEAM_TEST_APP_ID))
 		file.close()
 		print("Created steam_appid.txt at: %s" % appid_file_path)
 	else:
@@ -64,7 +67,7 @@ func _initialize_steam() -> void:
 	_create_steam_appid_file()
 		
 	print("Initializing Steam...")
-	var init_response: Dictionary = Steam.steamInitEx(false, 480) # 480 is Spacewar (test app ID)
+	var init_response: Dictionary = Steam.steamInitEx(false, STEAM_TEST_APP_ID)
 	if init_response['status'] > 0:
 		printerr("Failed to initialize Steam: %s" % str(init_response))
 		printerr("Make sure:")
@@ -83,7 +86,6 @@ func _initialize_steam() -> void:
 		print("NOTE: Steam overlay does not work in the editor. It will work in exported builds.")
 	else:
 		var overlay_enabled = Steam.isOverlayEnabled()
-		print("Steam overlay enabled: %s" % overlay_enabled)
 		if not overlay_enabled:
 			print("WARNING: Steam overlay is disabled. Enable it in Steam Settings > In-Game")
 	
@@ -103,54 +105,53 @@ func _process(_delta: float) -> void:
 
 func create_game() -> void:
 	if use_steam:
-		if not is_steam_running: return
-		# Create a lobby: Public, Max 4 players
-		Steam.createLobby(Steam.LOBBY_TYPE_PUBLIC, 4)
+		if not is_steam_running:
+			return
+		Steam.createLobby(Steam.LOBBY_TYPE_PUBLIC, MAX_LOBBY_PLAYERS)
 	else:
-		# Dev Mode: Host ENet Server
 		_create_host_peer()
-		lobby_created.emit(0) # Fake lobby ID
+		lobby_created.emit(0)
 
 func search_lobbies() -> void:
 	if use_steam:
-		if not is_steam_running: return
+		if not is_steam_running:
+			return
 		print("Searching for lobbies...")
 		Steam.addRequestLobbyListDistanceFilter(Steam.LOBBY_DISTANCE_FILTER_WORLDWIDE)
 		Steam.addRequestLobbyListStringFilter("game", "BackAttack", Steam.LOBBY_COMPARISON_EQUAL)
 		Steam.requestLobbyList()
 	else:
-		# Dev Mode: Just connect to localhost immediately
 		print("Dev Mode: Joining localhost...")
 		join_game(0)
 
 func _on_lobby_match_list(lobbies: Array) -> void:
 	print("Found %s lobbies" % lobbies.size())
-	if lobbies.size() > 0:
-		# Join the first one for now (Simple "Join Random")
-		join_game(lobbies[0])
-	else:
+	if lobbies.is_empty():
 		print("No lobbies found.")
+		return
+	
+	# Join the first available lobby
+	join_game(lobbies[0])
 
-func _on_lobby_created(connect: int, created_lobby_id: int) -> void:
-	if connect == 1:
-		lobby_id = created_lobby_id
-		print("Lobby Created: %s" % lobby_id)
-		
-		# Set Lobby Data
-		Steam.setLobbyData(lobby_id, "name", steam_username + "'s Game")
-		Steam.setLobbyData(lobby_id, "game", "BackAttack")
-		
-		# Setup Host Networking
-		_create_host_peer()
-		lobby_created.emit(lobby_id)
-	else:
+func _on_lobby_created(result: int, created_lobby_id: int) -> void:
+	if result != 1:
 		printerr("Failed to create lobby")
+		return
+	
+	lobby_id = created_lobby_id
+	print("Lobby Created: %s" % lobby_id)
+	
+	# Set lobby metadata
+	Steam.setLobbyData(lobby_id, "name", steam_username + "'s Game")
+	Steam.setLobbyData(lobby_id, "game", "BackAttack")
+	
+	_create_host_peer()
+	lobby_created.emit(lobby_id)
 
 func _create_host_peer() -> void:
-	# Ensure any previous peer is cleaned up
 	if multiplayer_peer:
 		multiplayer_peer.close()
-		
+	
 	if use_steam:
 		multiplayer_peer = SteamMultiplayerPeer.new()
 		var error = multiplayer_peer.create_host(0)
@@ -161,7 +162,7 @@ func _create_host_peer() -> void:
 			printerr("Failed to create host peer! Error: %s" % error)
 	else:
 		multiplayer_peer = ENetMultiplayerPeer.new()
-		var error = multiplayer_peer.create_server(7777, 4)
+		var error = multiplayer_peer.create_server(ENET_PORT, MAX_LOBBY_PLAYERS)
 		if error == OK:
 			multiplayer.multiplayer_peer = multiplayer_peer
 			print("Hosting Localhost (ENet) session...")
@@ -180,26 +181,23 @@ func join_game(target_lobby_id: int) -> void:
 		lobby_joined.emit(0)
 
 func _on_lobby_joined(target_lobby_id: int, _permissions: int, _locked: bool, response: int) -> void:
-	if response == 1:
-		lobby_id = target_lobby_id
-		print("Joined Lobby: %s" % lobby_id)
-		
-		# CHECK IF WE ARE OWNER (HOST)
-		var owner_id = Steam.getLobbyOwner(lobby_id)
-		if owner_id == steam_id:
-			print("I am the lobby owner. Already acting as Host.")
-			# Do NOT create a client peer, we are already the host.
-			# But we still emit the signal to change UI
-			lobby_joined.emit(lobby_id)
-		else:
-			# We are a client joining someone else's lobby
-			_create_client_peer()
-			lobby_joined.emit(lobby_id)
-	else:
+	if response != 1:
 		printerr("Failed to join lobby. Code: %s" % response)
+		return
+	
+	lobby_id = target_lobby_id
+	print("Joined Lobby: %s" % lobby_id)
+	
+	# Check if we are the lobby owner (host)
+	var owner_id = Steam.getLobbyOwner(lobby_id)
+	if owner_id == steam_id:
+		print("I am the lobby owner. Already acting as Host.")
+		lobby_joined.emit(lobby_id)
+	else:
+		_create_client_peer()
+		lobby_joined.emit(lobby_id)
 
 func _create_client_peer() -> void:
-	# Ensure any previous peer is cleaned up
 	if multiplayer_peer:
 		multiplayer_peer.close()
 	
@@ -213,7 +211,7 @@ func _create_client_peer() -> void:
 			printerr("Failed to create client peer! Error: %s" % error)
 	else:
 		multiplayer_peer = ENetMultiplayerPeer.new()
-		var error = multiplayer_peer.create_client("127.0.0.1", 7777)
+		var error = multiplayer_peer.create_client("127.0.0.1", ENET_PORT)
 		if error == OK:
 			multiplayer.multiplayer_peer = multiplayer_peer
 			print("Connecting to Localhost (ENet)...")
@@ -222,15 +220,16 @@ func _create_client_peer() -> void:
 
 # --- INVITES ---
 
-func _on_lobby_invite(inviter: int, invite_lobby_id: int, game_id: int) -> void:
+func _on_lobby_invite(inviter: int, invite_lobby_id: int, _game_id: int) -> void:
 	print("Received invite from %s to lobby %s" % [inviter, invite_lobby_id])
-	# Accept automatically or show UI? For now, let's just log it. 
+	# TODO: Show UI prompt to accept/decline invite
 	# To auto-join: join_game(invite_lobby_id)
 
 # --- P2P HANDSHAKE ---
 
 func _on_p2p_session_request(remote_id: int) -> void:
-	# Accept P2P session from anyone (in a real game, validate against lobby members)
+	# Accept P2P session from anyone
+	# TODO: In production, validate against lobby members for security
 	Steam.acceptP2PSessionWithUser(remote_id)
 
 func _on_p2p_session_connect_fail(remote_id: int, session_error: int) -> void:
@@ -238,8 +237,8 @@ func _on_p2p_session_connect_fail(remote_id: int, session_error: int) -> void:
 
 # --- FRIENDS LIST ---
 
+## Returns an array of friend dictionaries: { "steam_id": int, "name": String, "state": int }
 func get_friends_list() -> Array:
-	# Returns an array of friend dictionaries: { "steam_id": int, "name": String, "state": int }
 	if not is_steam_running:
 		return []
 	
@@ -272,36 +271,26 @@ func invite_friend_to_lobby(friend_steam_id: int) -> void:
 	
 	print("Inviting friend %s to lobby %s" % [friend_steam_id, lobby_id])
 	
-	# Try inviteUserToGame - this sends a game invite with connection info
-	# The connection string format: "lobby_id:XXXXX" or just the lobby ID as string
 	var connect_string = "lobby:" + str(lobby_id)
 	
-	# Check if the function exists
 	if Steam.has_method("inviteUserToGame"):
 		var result = Steam.inviteUserToGame(friend_steam_id, connect_string)
 		if result:
-			print("Invite sent successfully to friend via inviteUserToGame")
+			print("Invite sent successfully")
 		else:
-			printerr("Failed to send invite via inviteUserToGame")
+			printerr("Failed to send invite")
 	else:
 		printerr("inviteUserToGame function not available in GodotSteam!")
 		printerr("Your GodotSteam version might be outdated or missing Friends API.")
 
-# --- HELPER ---
 func open_invite_menu() -> void:
-	print("=== Invite Menu Debug ===")
-	print("Steam running: %s" % is_steam_running)
-	print("Lobby ID: %s" % lobby_id)
-	print("Steam username: %s" % steam_username)
-	
 	if not is_steam_running:
 		printerr("Cannot open invite menu: Steam is not running!")
 		return
 	
 	if lobby_id == 0:
-		printerr("Cannot open invite menu: No active lobby! (lobby_id is 0)")
+		printerr("Cannot open invite menu: No active lobby!")
 		printerr("Make sure you've created or joined a lobby first.")
-		printerr("Try creating a new game or joining an existing one.")
 		return
 	
 	# Check if overlay is available
@@ -310,18 +299,8 @@ func open_invite_menu() -> void:
 		if not overlay_enabled:
 			printerr("WARNING: Steam overlay is disabled!")
 			printerr("Please enable it in: Steam > Settings > In-Game > Enable Steam Overlay")
-			# Try to open overlay anyway, sometimes it still works
-		else:
-			print("Steam overlay is enabled")
 	
-	print("Attempting to open invite dialog for lobby: %s" % lobby_id)
 	Steam.activateGameOverlayInviteDialog(lobby_id)
-	print("✓ Invite dialog call completed")
-	print("If you don't see the invite dialog:")
-	print("  1. Try pressing Shift+Tab to open the Steam overlay manually")
-	print("  2. Make sure Steam overlay is enabled in Steam Settings > In-Game")
-	print("  3. Check that you're in a valid lobby (lobby_id: %s)" % lobby_id)
-	print("  4. Restart Steam if the overlay still doesn't work")
 
 func open_steam_overlay() -> void:
 	if not is_steam_running:
@@ -337,11 +316,4 @@ func open_steam_overlay() -> void:
 		printerr("WARNING: Steam overlay is disabled!")
 		printerr("Please enable it in: Steam > Settings > In-Game > Enable Steam Overlay")
 	
-	print("Opening Steam overlay...")
 	Steam.activateGameOverlay("")
-	print("✓ Steam overlay call completed")
-	print("If you don't see the overlay:")
-	print("  1. Make sure Steam overlay is enabled in Steam Settings > In-Game")
-	print("  2. Try pressing Shift+Tab manually")
-	print("  3. Check if other games can open the overlay")
-	print("  4. Restart Steam if needed")
